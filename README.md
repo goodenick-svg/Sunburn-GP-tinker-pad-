@@ -77,6 +77,11 @@ the top speed shown. The stage colours are in the `STAGES` table just below.
 `main.c` differs from the starter kit's version: it sends only the parts of the screen that changed, and
 catches up on missed ticks so the race runs at true speed.
 
+## Credits
+
+The original Sunburn GP browser game was made by [goodenick-svg](https://github.com/goodenick-svg), who also
+owns this repo. This port is built on the `tinker_pad` starter kit by Kumar Bala.
+
 ## Licence
 
 `tinker_pad` is MIT licensed, copyright 2026 Kumar Bala. See [LICENSE](LICENSE).
