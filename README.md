@@ -6,22 +6,26 @@ Tinker Pad handheld (480 x 320 screen, joystick, SET and RST buttons).
 Race through five stages (Desert, Canyon, Coast, Night and Alps), pass the rival riders, and reach
 each check point before the time runs out.
 
-**Status:** tested and working on a Tinker Pad with an RP2350 board, using the firmware file in this repo.
+**Status:** tested and working on a Tinker Pad with an RP2350 board, using
+`sunburn_gp_rp2350.uf2`. The RP2040 version is included but has not been confirmed on a board yet.
 
 ## Play it
 
 ### Put it on the board
 
-You need [`firmware/sunburn_gp_rp2350.uf2`](firmware/sunburn_gp_rp2350.uf2). Nothing has to be built.
+The firmware is ready to flash. Nothing has to be built.
 
 1. Unplug the board. Hold **BOOT** while you plug it into the computer, then let go.
-2. A USB drive named `RP2350` appears.
-3. Drag `sunburn_gp_rp2350.uf2` onto the drive. The board restarts and the game begins.
+2. A USB drive appears. Its name tells you which file to use:
+
+   | Drive name | File |
+   | --- | --- |
+   | `RP2350` | [`firmware/sunburn_gp_rp2350.uf2`](firmware/sunburn_gp_rp2350.uf2) |
+   | `RPI-RP2` | [`firmware/sunburn_gp_rp2040.uf2`](firmware/sunburn_gp_rp2040.uf2) |
+
+3. Drag that file onto the drive. The board restarts and the game begins.
 
 To go back to another game, flash its `.uf2` the same way.
-
-> This firmware is for RP2350 boards only. If the drive is named `RPI-RP2`, the board is an RP2040
-> and this file will not run on it. You would need to build an RP2040 version from the source.
 
 ### Controls
 
@@ -52,6 +56,7 @@ Reset or unplug the board to leave it.
 | Path | Contents |
 | --- | --- |
 | `firmware/sunburn_gp_rp2350.uf2` | Ready-to-flash firmware for RP2350 boards |
+| `firmware/sunburn_gp_rp2040.uf2` | Ready-to-flash firmware for RP2040 boards |
 | `src/game.c` | The game: track, physics, rivals, scoring and drawing |
 | `src/main.c` | Start-up, the main loop and sending the picture to the screen |
 | `src/sunburn_art.h` | Sprites and colour palette, converted from the browser game |
