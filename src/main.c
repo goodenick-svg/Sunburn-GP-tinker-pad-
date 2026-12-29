@@ -1,0 +1,155 @@
+// Tinker Pad: game.c updates 30 times a second and draws the frame in strips. Changed from
+// the starter kit for a racing game, where a lot of the picture moves at once:
+//   - each strip is split into tiles 16 pixels wide, and only changed tiles are sent
+//     (the same idea as the candy_cannon branch);
+//   - if drawing takes longer than a tick, the missed ticks are run before the next frame,
+//     so the race always runs at true speed.
+//
+// Hold MID while powering on to show the display diagnostic instead of the game.
+// Use it to check the wiring and the panel settings in config.h.
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "config.h"
+#include "game.h"
+#include "ili9488.h"
+#include "input.h"
+#include "led.h"
+#include "pico/stdlib.h"
+#include <stdio.h>
+
+#define STRIPS (GAME_H / GAME_STRIP_ROWS)
+#define STRIP_PIXELS (GAME_W * GAME_STRIP_ROWS)
+
+#define TILE_W 16
+#define TILES (GAME_W / TILE_W)
+#define MAX_CATCH_UP 6 // most ticks to run between two frames
+
+static uint16_t strip_rgb[STRIP_PIXELS] __attribute__((aligned(4))); // the strip being drawn
+static uint8_t packed[2][STRIP_PIXELS * ILI9488_BYTES_PER_PIXEL]; // two buffers for DMA
+static uint32_t tile_sum[STRIPS][TILES];                 // checksum of each tile last sent
+
+static ili9488_config_t display_config(void) {
+    return (ili9488_config_t){
+        .spi = TFT_SPI,
+        .pin_sck = PIN_SCK,
+        .pin_mosi = PIN_MOSI,
+        .pin_miso = PIN_MISO,
+        .pin_cs = PIN_CS,
+        .pin_dc = PIN_DC,
+        .pin_rst = PIN_RST,
+        .pin_bl = PIN_BL,
+        .baud = SPI_BAUD,
+    };
+}
+
+// FNV-style checksum of one tile, two pixels at a time: a cheap change detector.
+static uint32_t tile_checksum(int tile) {
+    uint32_t h = 2166136261u;
+    for (int r = 0; r < GAME_STRIP_ROWS; r++) {
+        const uint16_t *p = strip_rgb + r * GAME_W + tile * TILE_W;
+        for (int i = 0; i < TILE_W; i += 2) h = (h ^ (p[i] | (uint32_t)p[i + 1] << 16)) * 16777619u;
+    }
+    return h;
+}
+
+// Draws the whole frame strip by strip, and sends the tiles that changed since the last
+// frame (all of them on the first). Neighbouring changed tiles go as one block; a gap of a
+// single unchanged tile is sent too, which is cheaper than starting another block.
+static void draw_frame(bool first) {
+    int cur = 0;
+    for (int s = 0; s < STRIPS; s++) {
+        int y0 = s * GAME_STRIP_ROWS;
+        bool changed[TILES];
+        game_draw(strip_rgb, y0, GAME_STRIP_ROWS);
+        for (int t = 0; t < TILES; t++) {
+            uint32_t sum = tile_checksum(t);
+            changed[t] = first || sum != tile_sum[s][t];
+            tile_sum[s][t] = sum;
+        }
+        for (int t = 0; t < TILES; t++) {
+            if (!changed[t]) continue;
+            int end = t;
+            for (int u = t + 1; u < TILES && u <= end + 2; u++)
+                if (changed[u]) end = u;
+            int w = (end - t + 1) * TILE_W;
+
+            // Pack into the buffer the previous DMA transfer is not reading.
+            uint8_t *out = packed[cur];
+            for (int r = 0; r < GAME_STRIP_ROWS; r++) {
+                const uint16_t *src = strip_rgb + r * GAME_W + t * TILE_W;
+                for (int i = 0; i < w; i++, out += ILI9488_BYTES_PER_PIXEL) ili9488_pack(src[i], out);
+            }
+            ili9488_blit_dma(t * TILE_W, y0, w, GAME_STRIP_ROWS, packed[cur]);
+            cur ^= 1;
+            t = end;
+        }
+    }
+}
+
+// Solid-colour bands, a white border and the colour sequence, to check the wiring,
+// orientation and colour order. Runs until reset.
+static void diagnostic(void) {
+    const uint16_t solids[5] = {
+        RGB565(255, 0, 0), RGB565(0, 255, 0), RGB565(0, 0, 255), RGB565(255, 255, 255), 0,
+    };
+    for (unsigned i = 0;; i = (i + 1) % 5) {
+        ili9488_fill_rect(0, 0, GAME_W, GAME_H / 3, RGB565(255, 0, 0));
+        ili9488_fill_rect(0, GAME_H / 3, GAME_W, GAME_H / 3, RGB565(0, 255, 0));
+        ili9488_fill_rect(0, 2 * GAME_H / 3, GAME_W, GAME_H - 2 * GAME_H / 3, RGB565(0, 0, 255));
+        ili9488_fill_rect(0, 0, GAME_W, 2, RGB565(255, 255, 255));
+        ili9488_fill_rect(0, GAME_H - 2, GAME_W, 2, RGB565(255, 255, 255));
+        ili9488_fill_rect(0, 0, 2, GAME_H, RGB565(255, 255, 255));
+        ili9488_fill_rect(GAME_W - 2, 0, 2, GAME_H, RGB565(255, 255, 255));
+        sleep_ms(1500);
+
+        ili9488_fill_rect(0, 0, GAME_W, GAME_H, solids[i]);
+        sleep_ms(1500);
+    }
+}
+
+int main(void) {
+    stdio_init_all(); // USB serial: needed for the 1200-baud reset into the bootloader
+    input_init();
+    ili9488_config_t cfg = display_config();
+    ili9488_init(&cfg);
+
+    // Debounce needs the level to hold for a few ms, so sample MID twice.
+    input_poll(0);
+    sleep_ms(30);
+    input_poll(30);
+    if (input_held() & JOY_MID) diagnostic();
+
+    // LED test: red, green, blue, white, then off. Only on boards with the LED.
+    if (PIN_LED >= 0) {
+        led_init(PIN_LED);
+        const uint8_t led_test[4][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}};
+        for (int i = 0; i < 4; i++) {
+            led_set(led_test[i][0], led_test[i][1], led_test[i][2]);
+            sleep_ms(500);
+        }
+        led_set(0, 0, 0);
+        printf("LED test done on GP%d\n", PIN_LED);
+    }
+
+    game_init();
+    draw_frame(true);
+
+    // Fixed timestep on an absolute grid. After a long stall the grid is re-anchored.
+    const uint64_t tick_us = 1000000 / GAME_TICK_HZ;
+    uint64_t next_tick = time_us_64();
+    while (true) {
+        uint64_t now = time_us_64();
+        input_poll((uint32_t)(now / 1000));
+
+        if (now >= next_tick) {
+            for (int n = 0; n < MAX_CATCH_UP && now >= next_tick; n++) {
+                game_update(input_held(), input_pressed());
+                next_tick += tick_us;
+            }
+            if (now >= next_tick) next_tick = now + tick_us;
+            draw_frame(false);
+        }
+    }
+}
